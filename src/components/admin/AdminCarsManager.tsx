@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { ImageCropDialog } from './ImageCropDialog';
 import {
   ArrowLeft,
   ArrowRight,
@@ -157,6 +158,8 @@ export function AdminCarsManager({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
+  const [cropQueue, setCropQueue] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -168,6 +171,13 @@ export function AdminCarsManager({
       setFormError(null);
     }
   }, [formOpen, editingCar]);
+
+  useEffect(() => {
+    if (!pendingCropFile && cropQueue.length > 0) {
+      setPendingCropFile(cropQueue[0]);
+      setCropQueue((prev) => prev.slice(1));
+    }
+  }, [pendingCropFile, cropQueue]);
 
   const filteredCars = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -256,108 +266,108 @@ export function AdminCarsManager({
 
   const uploadFiles = async (fileList: FileList | File[]) => {
     if (!supabase) return;
-    const files = Array.from(fileList);
-    if (files.length === 0) return;
 
-    const currentActiveCount = images.filter((i) => i.status !== 'error').length;
-    let remainingSlots = Math.max(0, MAX_IMAGES_PER_CAR - currentActiveCount);
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
 
-    if (remainingSlots === 0) {
-      setFormError(`Maximum ${MAX_IMAGES_PER_CAR} images allowed per vehicle.`);
-      return;
-    }
+      const currentActiveCount = images.filter(
+        (i) => i.status !== 'error'
+      ).length;
 
-    setFormError(null);
+      const remainingSlots = Math.max(
+        0,
+        MAX_IMAGES_PER_CAR - currentActiveCount - cropQueue.length - (pendingCropFile ? 1 : 0)
+      );
 
-    for (const file of files) {
-      const localId = generateRandomUuid();
-
-      if (remainingSlots <= 0) {
-        setImages((prev) => [
-          ...prev,
-          {
-            localId,
-            url: '',
-            status: 'error',
-            errorMessage: `Maximum ${MAX_IMAGES_PER_CAR} images allowed per vehicle.`,
-          },
-        ]);
-        continue;
+      if (remainingSlots === 0) {
+        setFormError(`Maximum ${MAX_IMAGES_PER_CAR} images allowed per vehicle.`);
+        return;
       }
 
-      if (!ALLOWED_MIME_TYPES.has(file.type)) {
-        setImages((prev) => [
-          ...prev,
-          {
-            localId,
-            url: '',
-            status: 'error',
-            errorMessage: 'Only JPG, PNG, and WebP images are supported.',
-          },
-        ]);
-        continue;
-      }
+      const validFiles: File[] = [];
+      let slots = remainingSlots;
 
-      if (file.size > MAX_IMAGE_BYTES) {
-        setImages((prev) => [
-          ...prev,
-          {
-            localId,
-            url: '',
-            status: 'error',
-            errorMessage: 'Each image must be 5 MB or smaller.',
-          },
-        ]);
-        continue;
-      }
+      setFormError(null);
 
-      remainingSlots -= 1;
-      setImages((prev) => [...prev, { localId, url: '', status: 'uploading' }]);
-
-      const safeExt = getSafeExtension(file);
-      const filePath = `${generateRandomUuid()}.${safeExt}`;
-
-      try {
-        const { error: uploadError } = await supabase.storage
-          .from('car-images')
-          .upload(filePath, file, {
-            cacheControl: '3600',
-            upsert: false,
-          });
-
-        if (uploadError) {
-          throw new Error('upload_failed');
+      for (const file of files) {
+        if (slots <= 0) {
+          setFormError(`Maximum ${MAX_IMAGES_PER_CAR} images allowed per vehicle.`);
+          break;
         }
 
-        const { data: publicData } = supabase.storage
-          .from('car-images')
-          .getPublicUrl(filePath);
+        if (!ALLOWED_MIME_TYPES.has(file.type)) {
+          setFormError('Only JPG, PNG, and WebP images are supported.');
+          continue;
+        }
 
-        setImages((prev) =>
-          prev.map((item) =>
-            item.localId === localId
-              ? {
-                  ...item,
-                  url: publicData.publicUrl,
-                  storagePath: filePath,
-                  status: 'ready',
-                }
-              : item
-          )
-        );
-      } catch {
-        setImages((prev) =>
-          prev.map((item) =>
-            item.localId === localId
-              ? {
-                  ...item,
-                  status: 'error',
-                  errorMessage: 'Something went wrong, please try again.',
-                }
-              : item
-          )
-        );
+        if (file.size > MAX_IMAGE_BYTES) {
+          setFormError('Each image must be 5 MB or smaller.');
+          continue;
+        }
+
+        validFiles.push(file);
+        slots -= 1;
       }
+
+      if (validFiles.length > 0) {
+        setCropQueue((prev) => [...prev, ...validFiles]);
+      }
+    };
+
+  const handleCropConfirm = async (blob: Blob) => {
+    if (!supabase) return;
+
+    const localId = generateRandomUuid();
+    const filePath = `${generateRandomUuid()}.jpg`;
+
+    setImages((prev) => [
+      ...prev,
+      { localId, url: '', status: 'uploading' },
+    ]);
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from('car-images')
+        .upload(filePath, blob, {
+          cacheControl: '3600',
+          contentType: 'image/jpeg',
+          upsert: false,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data } = supabase.storage
+        .from('car-images')
+        .getPublicUrl(filePath);
+
+      setImages((prev) =>
+        prev.map((item) =>
+          item.localId === localId
+            ? {
+                ...item,
+                url: data.publicUrl,
+                storagePath: filePath,
+                status: 'ready',
+              }
+            : item
+        )
+      );
+
+      setPendingCropFile(null);
+    } catch {
+      setImages((prev) =>
+        prev.map((item) =>
+          item.localId === localId
+            ? {
+                ...item,
+                status: 'error',
+                errorMessage: 'Image upload failed. Please try again.',
+              }
+            : item
+        )
+      );
+
+      setPendingCropFile(null);
     }
   };
 
@@ -890,6 +900,13 @@ export function AdminCarsManager({
             </button>
           </div>
         </form>
+        {pendingCropFile && (
+          <ImageCropDialog
+            file={pendingCropFile}
+            onCancel={() => setPendingCropFile(null)}
+            onConfirm={handleCropConfirm}
+          />
+        )}
       </div>
     );
   }
