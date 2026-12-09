@@ -1,10 +1,7 @@
+
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { SiteSettingsProvider } from './context/SiteSettingsContext';
-import { PublicLayout } from './components/PublicLayout';
-import { HomePage } from './pages/HomePage';
-import { InventoryPage } from './pages/InventoryPage';
-import { CarDetailPage } from './pages/CarDetailPage';
-import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { ChristmasHolidayPage } from './pages/ChristmasHolidayPage';
 import { AdminPage } from './pages/AdminPage';
 
 export default function App() {
@@ -12,13 +9,11 @@ export default function App() {
     <SiteSettingsProvider>
       <BrowserRouter>
         <Routes>
-          <Route element={<PublicLayout />}>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/cars" element={<InventoryPage />} />
-            <Route path="/cars/:id" element={<CarDetailPage />} />
-            <Route path="/privacy" element={<PrivacyPolicyPage />} />
-          </Route>
+          {/* Keep Sarah's admin dashboard accessible */}
           <Route path="/admin" element={<AdminPage />} />
+
+          {/* All public visitors see the holiday announcement */}
+          <Route path="/" element={<ChristmasHolidayPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
